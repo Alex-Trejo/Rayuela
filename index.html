@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Rayuela 3D — Juego Tradicional</title>
+<meta name="description" content="Juego 3D interactivo de la tradicional Rayuela (Hopscotch)">
+<link href="https://fonts.googleapis.com/css2?family=Fredoka+One&family=Quicksand:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+*,*::before,*::after{margin:0;padding:0;box-sizing:border-box}
+body{overflow:hidden;background:#0a0a1a;font-family:'Quicksand',sans-serif}
+canvas{display:block}
+#ui{position:absolute;top:0;left:0;right:0;text-align:center;padding:18px;pointer-events:none;z-index:10}
+#ui h1{font-family:'Fredoka One',cursive;font-size:clamp(1.4rem,4vw,2.5rem);background:linear-gradient(135deg,#4fc3f7,#ab47bc,#4fc3f7);background-size:200% 200%;animation:grd 3s ease infinite;-webkit-background-clip:text;-webkit-text-fill-color:transparent;filter:drop-shadow(0 2px 6px rgba(0,0,0,.5))}
+@keyframes grd{0%,100%{background-position:0% 50%}50%{background-position:100% 50%}}
+#status{color:rgba(255,255,255,.85);font-size:clamp(.9rem,2.5vw,1.2rem);margin-top:8px;font-weight:700;text-shadow:0 1px 4px rgba(0,0,0,.6)}
+#powerBarWrap{position:absolute;bottom:30px;left:50%;transform:translateX(-50%);width:min(400px,80vw);height:32px;background:rgba(0,0,0,.6);border-radius:16px;border:2px solid rgba(255,255,255,.2);overflow:hidden;z-index:10;display:none}
+#powerBar{height:100%;width:0%;border-radius:14px;transition:none}
+#greenZone{position:absolute;height:100%;background:rgba(0,255,100,.25);border-left:2px solid #0f0;border-right:2px solid #0f0;pointer-events:none}
+#instructions{position:absolute;bottom:75px;left:50%;transform:translateX(-50%);color:rgba(255,255,255,.7);font-size:.85rem;font-weight:600;text-align:center;z-index:10;text-shadow:0 1px 3px rgba(0,0,0,.5);display:none}
+#winScreen{position:absolute;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,.7);display:none;flex-direction:column;align-items:center;justify-content:center;z-index:30}
+#winText{font-family:'Fredoka One',cursive;font-size:clamp(2rem,6vw,4rem);color:#fff;text-shadow:0 0 30px #ab47bc,0 0 60px #4fc3f7;margin-bottom:20px}
+#replayBtn{padding:14px 40px;border:none;border-radius:50px;background:linear-gradient(135deg,#4fc3f7,#ab47bc);color:#fff;font-family:'Fredoka One',cursive;font-size:1.1rem;cursor:pointer;pointer-events:all;box-shadow:0 4px 20px rgba(79,195,247,.4)}
+#replayBtn:hover{box-shadow:0 6px 30px rgba(171,71,188,.6)}
+#scoreboard{position:absolute;top:80px;right:20px;color:#fff;font-size:.95rem;font-weight:700;z-index:10;background:rgba(0,0,0,.4);padding:12px 16px;border-radius:12px;border:1px solid rgba(255,255,255,.15);pointer-events:none}
+.score-p{color:#4fc3f7}.score-o{color:#ef5350}
+#failMsg{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%) scale(0);font-family:'Fredoka One',cursive;font-size:2rem;color:#ef5350;text-shadow:0 0 20px #ef5350;z-index:20;pointer-events:none;opacity:0;transition:transform .4s cubic-bezier(.17,.67,.29,1.3),opacity .4s}
+#failMsg.show{transform:translate(-50%,-50%) scale(1);opacity:1}
+</style>
+</head>
+<body>
+<div id="ui"><h1>🎯 Rayuela 3D 🎯</h1><p id="status">Cargando...</p></div>
+<div id="scoreboard">
+<div>🔵 <span class="score-p">Jugador: Casilla <span id="pPos">0</span></span></div>
+<div style="margin-top:4px">🔴 <span class="score-o">IA: Casilla <span id="oPos">0</span></span></div>
+</div>
+<div id="powerBarWrap"><div id="greenZone"></div><div id="powerBar"></div></div>
+<div id="instructions">Presiona ESPACIO para lanzar</div>
+<div id="failMsg">¡Fallaste!</div>
+<div id="winScreen"><div id="winText"></div><button id="replayBtn">🔄 Volver a Jugar</button></div>
+
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+</script>
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.12.2/dist/gsap.min.js"></script>
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+
+// ─── DOM refs ───
+const statusEl=document.getElementById('status');
+const powerBarWrap=document.getElementById('powerBarWrap');
+const powerBar=document.getElementById('powerBar');
+const greenZone=document.getElementById('greenZone');
+const instrEl=document.getElementById('instructions');
+const failMsg=document.getElementById('failMsg');
+const winScreen=document.getElementById('winScreen');
+const winText=document.getElementById('winText');
+const replayBtn=document.getElementById('replayBtn');
+const pPosEl=document.getElementById('pPos');
+const oPosEl=document.getElementById('oPos');
+
+// ─── Three.js Setup ───
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x87CEEB);
+scene.fog=new THREE.FogExp2(0x87CEEB,0.012);
+const camera=new THREE.PerspectiveCamera(50,innerWidth/innerHeight,0.1,200);
+camera.position.set(3,12,16);
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth,innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.shadowMap.enabled=true;
+renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+renderer.toneMapping=THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure=1.1;
+document.body.appendChild(renderer.domElement);
+const controls=new OrbitControls(camera,renderer.domElement);
+controls.enableDamping=true;controls.dampingFactor=0.08;
+controls.target.set(0,0,5);controls.maxPolarAngle=Math.PI*0.45;
+controls.minDistance=8;controls.maxDistance=25;
+
+// ─── Lights ───
+scene.add(new THREE.AmbientLight(0xfff5e6,0.6));
+const sun=new THREE.DirectionalLight(0xffffff,1.2);
+sun.position.set(8,15,5);sun.castShadow=true;
+sun.shadow.mapSize.set(2048,2048);
+sun.shadow.camera.near=0.5;sun.shadow.camera.far=50;
+sun.shadow.camera.left=-15;sun.shadow.camera.right=15;
+sun.shadow.camera.top=15;sun.shadow.camera.bottom=-15;
+scene.add(sun);
+const fill=new THREE.DirectionalLight(0xffeedd,0.3);
+fill.position.set(-5,4,-3);scene.add(fill);
+
+// ─── Ground ───
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(80,80),new THREE.MeshStandardMaterial({color:0x4a8f3a,roughness:0.85}));
+ground.rotation.x=-Math.PI/2;ground.receiveShadow=true;scene.add(ground);
+
+// ─── Hopscotch Board ───
+// Pattern: 1(single),2(single),3(single),4-5(double),6(single),7-8(double),9(single),10(big)
+const cells=[];
+const cellPositions=[
+  {id:1,x:0,z:0,w:1.8,d:1.8,double:false},
+  {id:2,x:0,z:2,w:1.8,d:1.8,double:false},
+  {id:3,x:0,z:4,w:1.8,d:1.8,double:false},
+  {id:4,x:-1,z:6,w:1.8,d:1.8,double:true},
+  {id:5,x:1,z:6,w:1.8,d:1.8,double:true},
+  {id:6,x:0,z:8,w:1.8,d:1.8,double:false},
+  {id:7,x:-1,z:10,w:1.8,d:1.8,double:true},
+  {id:8,x:1,z:10,w:1.8,d:1.8,double:true},
+  {id:9,x:0,z:12,w:1.8,d:1.8,double:false},
+  {id:10,x:0,z:14,w:2.4,d:2.4,double:false}
+];
+
+const cellColors=[0xE8D5B7,0xD4C4A8];
+cellPositions.forEach((c,i)=>{
+  const geo=new THREE.BoxGeometry(c.w,0.08,c.d);
+  const mat=new THREE.MeshStandardMaterial({color:cellColors[i%2],roughness:0.7});
+  const mesh=new THREE.Mesh(geo,mat);
+  mesh.position.set(c.x,0.04,c.z);mesh.receiveShadow=true;mesh.castShadow=true;
+  scene.add(mesh);
+  // Number label
+  const canvas=document.createElement('canvas');canvas.width=128;canvas.height=128;
+  const ctx=canvas.getContext('2d');
+  ctx.fillStyle='transparent';ctx.fillRect(0,0,128,128);
+  ctx.fillStyle='#333';ctx.font='bold 72px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
+  ctx.fillText(c.id.toString(),64,64);
+  const tex=new THREE.CanvasTexture(canvas);
+  const label=new THREE.Mesh(new THREE.PlaneGeometry(c.w*.6,c.d*.6),new THREE.MeshBasicMaterial({map:tex,transparent:true}));
+  label.rotation.x=-Math.PI/2;label.position.set(c.x,0.09,c.z);scene.add(label);
+  // Outline
+  const edges=new THREE.EdgesGeometry(geo);
+  const line=new THREE.LineSegments(edges,new THREE.LineBasicMaterial({color:0x555555}));
+  line.position.copy(mesh.position);scene.add(line);
+  cells.push({...c,mesh});
+});
+
+// ─── Characters ───
+function makeChar(color,x,z){
+  const g=new THREE.Group();
+  const body=new THREE.Mesh(new THREE.CylinderGeometry(0.35,0.35,1,16),new THREE.MeshStandardMaterial({color,roughness:0.4,metalness:0.1}));
+  body.position.y=0.5;body.castShadow=true;g.add(body);
+  const head=new THREE.Mesh(new THREE.SphereGeometry(0.25,16,16),new THREE.MeshStandardMaterial({color,roughness:0.3,metalness:0.1}));
+  head.position.y=1.15;head.castShadow=true;g.add(head);
+  // Eyes
+  const eyeGeo=new THREE.SphereGeometry(0.06,8,8);
+  const eyeMat=new THREE.MeshBasicMaterial({color:0xffffff});
+  const pupilGeo=new THREE.SphereGeometry(0.03,8,8);
+  const pupilMat=new THREE.MeshBasicMaterial({color:0x111111});
+  [-0.1,0.1].forEach(xo=>{
+    const eye=new THREE.Mesh(eyeGeo,eyeMat);eye.position.set(xo,1.2,0.2);g.add(eye);
+    const pupil=new THREE.Mesh(pupilGeo,pupilMat);pupil.position.set(xo,1.2,0.25);g.add(pupil);
+  });
+  g.position.set(x,0,z);scene.add(g);return g;
+}
+let player=makeChar(0x2196F3,-2,-2);
+let opponent=makeChar(0xf44336,2,-2);
+
+// ─── Stone ───
+const stoneMat=new THREE.MeshStandardMaterial({color:0x888888,roughness:0.6});
+let playerStone=new THREE.Mesh(new THREE.SphereGeometry(0.18,12,12),stoneMat.clone());
+playerStone.castShadow=true;playerStone.position.set(-2,0.18,-1.5);scene.add(playerStone);
+let opponentStone=new THREE.Mesh(new THREE.SphereGeometry(0.18,12,12),new THREE.MeshStandardMaterial({color:0xaa4444,roughness:0.6}));
+opponentStone.castShadow=true;opponentStone.position.set(2,0.18,-1.5);scene.add(opponentStone);
+
+// ─── Decorations ───
+function makeTree(x,z){
+  const trunk=new THREE.Mesh(new THREE.CylinderGeometry(0.15,0.2,1.5,8),new THREE.MeshStandardMaterial({color:0x5c3a1e,roughness:0.8}));
+  trunk.position.set(x,0.75,z);trunk.castShadow=true;scene.add(trunk);
+  const leaves=new THREE.Mesh(new THREE.SphereGeometry(0.8,8,8),new THREE.MeshStandardMaterial({color:0x2d8f2d,roughness:0.8}));
+  leaves.position.set(x,2,z);leaves.castShadow=true;scene.add(leaves);
+}
+makeTree(-6,3);makeTree(6,8);makeTree(-5,12);makeTree(7,2);
+
+// Flowers
+for(let i=0;i<20;i++){
+  const fx=(Math.random()-.5)*30;const fz=Math.random()*20-3;
+  if(Math.abs(fx)<3)continue;
+  const fc=new THREE.Mesh(new THREE.SphereGeometry(0.12,6,6),new THREE.MeshStandardMaterial({color:new THREE.Color().setHSL(Math.random(),0.8,0.6),roughness:0.5}));
+  fc.position.set(fx,0.12,fz);scene.add(fc);
+}
+
+// ─── Game State Machine ───
+const STATES={INIT:'INIT',PLAYER_THROW:'PLAYER_THROW',OPP_THROW:'OPP_THROW',DECIDE:'DECIDE',PLAYER_TURN:'PLAYER_TURN',OPP_TURN:'OPP_TURN',WIN:'WIN'};
+let state=STATES.INIT;
+let powerVal=0,powerDir=1,powerSpeed=120;
+let spaceDown=false,spaceJustReleased=false;
+let playerCell=0,oppCell=0;
+let playerThrowDist=0,oppThrowDist=0;
+let animating=false;
+const target10Z=cellPositions[9].z; // z of cell 10
+const GREEN_MIN=40,GREEN_MAX=70;
+
+function getJumpTarget(cellIdx){
+  const c=cellPositions[cellIdx];
+  return{x:c.x,z:c.z};
+}
+
+function setState(s){
+  state=s;
+  failMsg.classList.remove('show');
+  switch(s){
+    case STATES.INIT:
+      statusEl.textContent='Presiona ESPACIO para lanzar la piedra hacia la casilla 10';
+      instrEl.style.display='block';instrEl.textContent='Presiona ESPACIO para lanzar';
+      powerBarWrap.style.display='block';greenZone.style.display='none';
+      powerBar.style.background='linear-gradient(90deg,#4fc3f7,#ab47bc)';
+      break;
+    case STATES.PLAYER_THROW:
+      statusEl.textContent='¡Tu turno! Lanza la piedra';
+      instrEl.style.display='block';instrEl.textContent='Presiona ESPACIO cuando la barra esté alta';
+      powerBarWrap.style.display='block';greenZone.style.display='none';
+      break;
+    case STATES.OPP_THROW:
+      statusEl.textContent='El oponente lanza su piedra...';
+      instrEl.style.display='none';powerBarWrap.style.display='none';
+      setTimeout(()=>doOppThrow(),1000);
+      break;
+    case STATES.DECIDE:
+      instrEl.style.display='none';powerBarWrap.style.display='none';
+      break;
+    case STATES.PLAYER_TURN:
+      statusEl.textContent='Tu turno — Mantén ESPACIO y suelta en la zona verde';
+      instrEl.style.display='block';instrEl.textContent='Mantén ESPACIO → Suelta en zona VERDE';
+      powerBarWrap.style.display='block';
+      greenZone.style.display='block';
+      greenZone.style.left=GREEN_MIN+'%';greenZone.style.width=(GREEN_MAX-GREEN_MIN)+'%';
+      powerBar.style.background='linear-gradient(90deg,#ef5350,#ffeb3b,#4caf50,#ffeb3b,#ef5350)';
+      powerVal=0;powerDir=1;
+      break;
+    case STATES.OPP_TURN:
+      statusEl.textContent='Turno del oponente...';
+      instrEl.style.display='none';powerBarWrap.style.display='none';
+      setTimeout(()=>doOppJump(),1200);
+      break;
+    case STATES.WIN:
+      powerBarWrap.style.display='none';instrEl.style.display='none';
+      break;
+  }
+}
+
+// ─── Throw stone animation ───
+function throwStone(stone,fromPos,power,onDone){
+  animating=true;
+  const maxZ=target10Z+1;
+  const dist=(power/100)*maxZ;
+  const targetZ=Math.min(fromPos.z+dist,maxZ);
+  gsap.to(stone.position,{z:targetZ,duration:0.8,ease:'power2.out'});
+  gsap.to(stone.position,{y:1.5,duration:0.4,ease:'power2.out',yoyo:true,repeat:1,onComplete:()=>{
+    stone.position.y=0.18;animating=false;if(onDone)onDone(targetZ);
+  }});
+}
+
+function doOppThrow(){
+  const power=30+Math.random()*70;
+  throwStone(opponentStone,opponentStone.position,power,(z)=>{
+    oppThrowDist=Math.abs(z-target10Z);
+    decideWhoStarts();
+  });
+}
+
+function decideWhoStarts(){
+  setState(STATES.DECIDE);
+  const pWins=playerThrowDist<=oppThrowDist;
+  setTimeout(()=>{
+    if(pWins){
+      statusEl.textContent='🎉 ¡Tu piedra quedó más cerca! Tú empiezas';
+      setTimeout(()=>setState(STATES.PLAYER_TURN),1500);
+    }else{
+      statusEl.textContent='😤 La piedra del oponente quedó más cerca. Él empieza';
+      setTimeout(()=>setState(STATES.OPP_TURN),1500);
+    }
+  },500);
+}
+
+// ─── Jump animations ───
+function jumpTo(character,tx,tz,onDone){
+  animating=true;
+  const dur=0.5;
+  gsap.to(character.position,{x:tx,z:tz,duration:dur,ease:'power1.inOut'});
+  gsap.to(character.position,{y:1.5,duration:dur/2,ease:'power2.out',yoyo:true,repeat:1,onComplete:()=>{
+    character.position.y=0;animating=false;if(onDone)onDone();
+  }});
+}
+
+function jumpFail(character,tx,tz,onDone){
+  animating=true;
+  const midZ=character.position.z+(tz-character.position.z)*0.4;
+  gsap.to(character.position,{x:tx,z:midZ,duration:0.4,ease:'power1.inOut'});
+  gsap.to(character.position,{y:0.8,duration:0.2,ease:'power2.out',yoyo:true,repeat:1,onComplete:()=>{
+    character.position.y=0;animating=false;
+    failMsg.classList.add('show');
+    setTimeout(()=>failMsg.classList.remove('show'),1200);
+    if(onDone)onDone();
+  }});
+}
+
+function checkWin(who){
+  if(who==='player'&&playerCell>=10){
+    setState(STATES.WIN);
+    winText.textContent='🎉 ¡Ganaste! 🎉';
+    winScreen.style.display='flex';return true;
+  }
+  if(who==='opp'&&oppCell>=10){
+    setState(STATES.WIN);
+    winText.textContent='😤 ¡Ganó el oponente!';
+    winScreen.style.display='flex';return true;
+  }
+  return false;
+}
+
+function doPlayerJump(power){
+  const success=power>=GREEN_MIN&&power<=GREEN_MAX;
+  const nextCell=playerCell; // already incremented below
+  if(success&&playerCell<10){
+    playerCell++;
+    pPosEl.textContent=playerCell;
+    const t=getJumpTarget(playerCell-1);
+    jumpTo(player,t.x,t.z,()=>{
+      if(!checkWin('player')){
+        // Continue player turn
+        if(playerCell<10){
+          powerVal=0;powerDir=1;
+          statusEl.textContent='¡Bien! Siguiente salto — Mantén ESPACIO';
+        }
+      }
+    });
+  }else{
+    const t=playerCell<10?getJumpTarget(playerCell):getJumpTarget(9);
+    jumpFail(player,player.position.x,t.z,()=>{
+      statusEl.textContent='¡Fallaste! Turno del oponente';
+      setTimeout(()=>setState(STATES.OPP_TURN),1200);
+    });
+  }
+}
+
+function doOppJump(){
+  if(oppCell>=10||state!==STATES.OPP_TURN)return;
+  const success=Math.random()<0.75;
+  if(success){
+    oppCell++;
+    oPosEl.textContent=oppCell;
+    const t=getJumpTarget(oppCell-1);
+    jumpTo(opponent,t.x,t.z,()=>{
+      if(!checkWin('opp')){
+        if(oppCell<10){
+          statusEl.textContent='IA saltó a casilla '+oppCell+'...';
+          setTimeout(()=>doOppJump(),800);
+        }
+      }
+    });
+  }else{
+    const t=oppCell<10?getJumpTarget(oppCell):getJumpTarget(9);
+    jumpFail(opponent,opponent.position.x,t.z,()=>{
+      statusEl.textContent='¡La IA falló! Tu turno';
+      setTimeout(()=>setState(STATES.PLAYER_TURN),1200);
+    });
+  }
+}
+
+// ─── Input ───
+window.addEventListener('keydown',e=>{
+  if(e.code!=='Space'||e.repeat||animating)return;
+  e.preventDefault();
+  if(state===STATES.INIT||state===STATES.PLAYER_THROW){
+    // Throw - capture on release
+    spaceDown=true;
+  }
+  if(state===STATES.PLAYER_TURN){
+    spaceDown=true;powerVal=0;powerDir=1;
+  }
+});
+
+window.addEventListener('keyup',e=>{
+  if(e.code!=='Space'||animating)return;
+  e.preventDefault();
+  if((state===STATES.INIT||state===STATES.PLAYER_THROW)&&spaceDown){
+    spaceDown=false;
+    const pw=powerVal;
+    throwStone(playerStone,playerStone.position,pw,(z)=>{
+      playerThrowDist=Math.abs(z-target10Z);
+      setState(STATES.OPP_THROW);
+    });
+    state=STATES.PLAYER_THROW; // prevent double
+  }
+  if(state===STATES.PLAYER_TURN&&spaceDown){
+    spaceDown=false;
+    doPlayerJump(powerVal);
+  }
+});
+
+// ─── Reset ───
+replayBtn.addEventListener('click',()=>{
+  playerCell=0;oppCell=0;
+  pPosEl.textContent='0';oPosEl.textContent='0';
+  player.position.set(-2,0,-2);
+  opponent.position.set(2,0,-2);
+  playerStone.position.set(-2,0.18,-1.5);
+  opponentStone.position.set(2,0.18,-1.5);
+  winScreen.style.display='none';
+  animating=false;spaceDown=false;
+  powerVal=0;
+  setState(STATES.INIT);
+});
+
+// ─── Resize ───
+window.addEventListener('resize',()=>{
+  camera.aspect=innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth,innerHeight);
+});
+
+// ─── Animation Loop ───
+const clock=new THREE.Clock();
+function animate(){
+  requestAnimationFrame(animate);
+  const dt=Math.min(clock.getDelta(),0.05);
+  const elapsed=clock.getElapsedTime();
+  controls.update();
+
+  // Power bar
+  if((state===STATES.INIT||state===STATES.PLAYER_THROW||state===STATES.PLAYER_TURN)&&!animating){
+    if(state===STATES.PLAYER_TURN&&!spaceDown){
+      // Don't move bar until space held
+    }else{
+      powerVal+=powerDir*powerSpeed*dt;
+      if(powerVal>=100){powerVal=100;powerDir=-1;}
+      if(powerVal<=0){powerVal=0;powerDir=1;}
+    }
+    if(spaceDown||(state===STATES.INIT||state===STATES.PLAYER_THROW)){
+      powerBar.style.width=powerVal+'%';
+    }
+  }
+
+  // Idle bounce for characters
+  if(!animating){
+    player.children[0].position.y=0.5+Math.sin(elapsed*2)*0.03;
+    opponent.children[0].position.y=0.5+Math.sin(elapsed*2+1)*0.03;
+  }
+
+  renderer.render(scene,camera);
+}
+
+setState(STATES.INIT);
+animate();
+</script>
+</body>
+</html>
